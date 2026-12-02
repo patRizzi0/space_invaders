@@ -42,6 +42,9 @@ SHIELD_CELL_SIZE = 6
 SHIELD_Y = 330
 SHIELD_COUNT = 4
 
+EXPLOSION_LARGEUR = 32
+EXPLOSION_HAUTEUR = 32
+
 #Physique de jeu
 # s = s0 + v * dt
 def mru_1D_horizontal_player(player_1,dt):

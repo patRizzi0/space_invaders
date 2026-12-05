@@ -18,11 +18,7 @@ SQUARE_SIZE = 50 # Sostituisci con la grandezza reale del tuo quadrato
 # Boundaries
 LIMIT_TOP = 0.0
 LIMIT_LEFT = 0.0
-LIMIT_BOTTOM = float(HEIGHT - SQUARE_SIZE)
 LIMIT_RIGHT = float(WIDTH - SQUARE_SIZE)
-
-LIMIT_LEFT_ALIENS = 100
-LIMIT_RIGHT_ALIENS = float(WIDTH - 100)
 
 #Colors
 BLACK = (0, 0, 0)
@@ -41,8 +37,8 @@ HEIGHT_LASER = 10
 WIDTH_RECT = 50
 HEIGHT_RECT = 30
 
-LIGNES_ALIENS = 5
-COLONNE_ALIENS = 11
+LIGNES_ALIENS = 2
+COLONNE_ALIENS = 3
 
 TEMP_TIR_ALIENS = 5.0
 
@@ -52,6 +48,10 @@ GAME_OVER = "GAME OVER"
 SHIELD_CELL_SIZE = 6
 SHIELD_Y = 330
 SHIELD_COUNT = 4
+SHIELD_WIDTH = 60
+
+STARFIELD_IMAGE = 8
+STARFIELD_INTERVAL = 0.10
 
 # Tout autre choses
 EXPLOSION_LARGEUR = 32
@@ -62,11 +62,12 @@ POWER_UP_LARGEUR = 16
 POWER_UP_HAUTEUR = 20
 
 INTERVALLE_FRAME = 0.10
-
-NOMBRE_POWER_UPS = 2
 LISTE_POWER_UPS = ["tir_rapide", "vitesse_x2"]
 
 FONT_TAILLE_LOBBY = HEIGHT // 18
+
+VITESSE_TIR_DEFAULT = 180
+VITESSE_ALIENS_DEFAULT = 45
 
 #Définition des entités - dict{}
 #Player
@@ -81,7 +82,8 @@ def player(x,y):
         "x": x,
         "y": y,
         "is_alive": True,
-        "power_up": None
+        "power_up": None,
+        "is_exploding": False,
     }
 def laser(x,y):
     return {
@@ -117,18 +119,43 @@ def power_ups(x):
         "tipo": ""
     }
 
+#Creation des aliens
+#@Hadjer (S2402826) - Attribution des points selon la rangée de l'alien (5, 3, 2 ou 1 point)
+def create_aliens(niveau):
+    v_aliens = get_level(niveau)[0]
+    alien_list = []
+    espace_x = 0
+    espace_y = 0
+    for i in range(LIGNES_ALIENS):
+        for j in range(COLONNE_ALIENS):
+            if i == 0:
+                points = 5
+            elif i == 1:
+                points = 3
+            elif i == 2:
+                points = 2
+            else:
+                points = 1
+            new_alien = aliens(100 + espace_x, 100 + espace_y, points)
+            new_alien["v_x"] = v_aliens 
+            alien_list.append(new_alien)
+            espace_x += 50
+        espace_y += 35
+        espace_x = 0
+    return alien_list
+
+
 # Ousmane - crÃ©e les blocs qui forment les boucliers.
 def create_shields():
     shields = []
-    shield_width = 60
-    spacing = (WIDTH - SHIELD_COUNT * shield_width) // (SHIELD_COUNT + 1)
+    spacing = (WIDTH - SHIELD_COUNT * SHIELD_WIDTH) // (SHIELD_COUNT + 1)
     for shield_index in range(SHIELD_COUNT):
-        origin_x = spacing + shield_index * (shield_width + spacing)
+        origin_x = spacing + shield_index * (SHIELD_WIDTH + spacing)
         for row in range(8):
             for column in range(10):
                 # Forme de maison avec une ouverture au centre en bas.
                 if row >= 4 and 3 <= column <= 6:
-                    continue
+                    continue #Enlever ça apres
                 shields.append({"x": origin_x + column * SHIELD_CELL_SIZE,
                 "y": SHIELD_Y + row * SHIELD_CELL_SIZE})
     return shields
@@ -152,8 +179,9 @@ def collide_laser_shields(laser_1, shields):
 def game_start(event):
     return event.type == pygame.KEYDOWN and event.key == pygame.K_SPACE
 
-def sous_ecran_lobby(window):
-    return window.fill(GRAY)
+def sous_ecran(window, starfield_frames, frame_index):
+    pygame.draw.rect(window, BLACK, (0, 0, WIDTH, HEIGHT))
+    window.blit(starfield_frames[frame_index], (0, 0))
 
 #Mechanique du clavier
 def input_handler(player_1, laser_1, is_started):
@@ -216,6 +244,71 @@ def mru_1D_vertical(laser_1,dt_laser):
     #ça c'est pour les laser. Mouvement verical
     laser_1["y"] += laser_1["v_y"] * dt_laser
 
+def best_shooter(alien_list):
+    for alien in alien_list:
+        if not alien["is_exploding"]:
+            #Patrick
+            #S2600934
+            #Calcule la distance horizontale entre la position de l'alien et la position du player
+            #Mettons pour simplicité que l'alien soit à la droite du player
+            #Quand les 2 se rapprochemt, dist arrive à etre plus petit de la largeur du rect
+            #Quand il est plus petite, donc quand ils arrivent à la meme position, il tir
+            dist = alien["x"] - player_1["x"]
+            #Valore absolue dans le cas où l'alien est à la gauche du player
+            if dist < 0:
+                dist = -dist
+
+            #Quand la distance est plus petite de la largeur du rect, tir
+            if dist < WIDTH_RECT // 4:
+                return alien
+    return None
+
+
+def tir_alien(alien_list, laser_alien, player_1, niveau, temp_parcouru, cooldown_ai, dt):
+
+    #Les attributes sont geré par le niveau du jeu mis ò jour
+    v_tir = get_level(niveau)[1]
+    alien_intelligent = get_level(niveau)[2]
+
+
+    # Quand le laser il a touché la barrier en bas, reste 1.5 immobile
+    if not laser_alien["is_fired"]:
+        cooldown_ai += dt
+    #Mets ensemble tout les conditions
+    #Quand l'alien est intelligent, donc à partir de niveau 4
+    #Quand le laser il est pas tiré
+    #Quand le cooldown est encore plus petit 1.5
+    #Quand le player n'est pas au-dessous des boucliers
+    #L'alien tir directement vers nous   
+    temp_parcouru += dt
+    if alien_intelligent and not laser_alien["is_fired"] and cooldown_ai >= 1 and player_in_open_space(player_1["x"]):
+        alien_tir = best_shooter(alien_list)
+        if alien_tir is not None:
+            laser_alien["x"] = alien_tir["x"] + WIDTH_ALIEN // 2
+            laser_alien["y"] = alien_tir["y"] + HEIGHT_ALIEN
+            laser_alien["v_y"] = v_tir
+            laser_alien["is_fired"] = True
+            temp_parcouru = 0.0
+            cooldown_ai = 0.0
+
+    #Cambiare nome a temp_tir
+    elif temp_parcouru > TEMP_TIR_ALIENS and not laser_alien["is_fired"] and len(alien_list) > 0:
+    #Patrick
+    #@S2600934
+    #Selection aléatoire de l'alien qui tir
+        n = random.randint(0, len(alien_list) - 1)
+        alien_tir = alien_list[n]
+        laser_alien["x"] = alien_tir["x"]
+        laser_alien["y"] = alien_tir["y"]
+        laser_alien["v_y"] = v_tir
+        laser_alien["is_fired"] = True
+        temp_parcouru = 0.0
+    return temp_parcouru, cooldown_ai
+
+#Patrick
+#S2600934
+#Définit les limites (barrières) de jeu.
+#Le joueur est limité sur toute la largeur de la fenêtre de jeu.
 def set_barriers(player_1, laser_1):
     if player_1["x"] >= LIMIT_RIGHT:
         player_1["x"] = LIMIT_RIGHT
@@ -247,6 +340,20 @@ def set_barriers_aliens(alien_list):
             alien["v_x"] = -alien["v_x"]
             alien["y"] += 20
 
+#Patrick
+#S2600934
+# En utilisant la formule de create_shields(), cette fonction détermine les zones non couvertes par les boucliers.
+# Retourne True si le joueur se trouve à découvert dans l'une de ces zones.
+# Utilisée dans tir_alien() pour permettre le tir ciblé de l'IA.
+def player_in_open_space(x):
+    spacing = (WIDTH - SHIELD_COUNT * SHIELD_WIDTH) // (SHIELD_COUNT + 1)
+    for shield_index in range(SHIELD_COUNT):
+        origin_x = spacing + shield_index * (SHIELD_WIDTH + spacing)
+        if origin_x <= x <= origin_x + SHIELD_WIDTH:
+            return False
+    return True 
+    
+
 # @Patrick
 # @S2600934
 # Vérifie les conditions de défaite (joueur touché ou aliens atteignant la ligne du joueur).
@@ -259,7 +366,9 @@ def game_over(player_1, alien_list):
             return True
     return False
 
+
 # 4. RENDU GRAPHIQUE (AFFICHAGE)
+
 
 #@Patrick
 #S2600934
@@ -268,16 +377,17 @@ def draw_aliens(window,x,y):
     pygame.draw.rect(window, WHITE,(int(x),int(y), WIDTH_ALIEN, HEIGHT_ALIEN))
 
 def draw_laser(window,x,y):
-    pygame.draw.rect(window, WHITE,(int(x),int(y), WIDTH_LASER, HEIGHT_LASER))
-
-def draw_rect(window,x,y):
-    pygame.draw.rect(window, RED,(int(x),int(y), WIDTH_RECT, HEIGHT_RECT))
+    pygame.draw.rect(window, RED,(int(x),int(y), WIDTH_LASER, HEIGHT_LASER))
 
 # Ousmane - dessine les blocs de bouclier encore prÃ©sents.
 def draw_shields(window, shields):
     for block in shields:
         pygame.draw.rect(window, GREEN, (block["x"], block["y"],
                         SHIELD_CELL_SIZE, SHIELD_CELL_SIZE))
+
+# Ousmane - affiche le sprite du canon à la position du joueur.
+def draw_player_cannon(window, player_image, x, y):
+    window.blit(player_image, (int(x), int(y)))
 
 #Populer les liste des animations
 def explosion():
@@ -307,23 +417,41 @@ def generate_power_ups(power_up):
             power_up["is_present"] = True
             power_up["v_y"] = 70
 
+def starfield():
+    # Ousmane - charge les images du fond animé et le sprite du canon après la création de la fenêtre.
+    starfield_frames = []
+    for i in range(STARFIELD_IMAGE):
+        chemin_starfield = f'animations/starfield_frames/starfield_{i}.png'
+        image = pygame.image.load(str(chemin_starfield)).convert()
+        image = pygame.transform.scale(image, (WIDTH, HEIGHT))
+        starfield_frames.append(image)
+    return starfield_frames
 
-#Ousmane c'est a toi
-#def sous_ecran(window):
-    #starfield_list_frames = []
-    #for ...
-        #chemin = f'animations/starfield_frames/starfield_{i}.png'
-        #...
-
-#Ousmane c'est a toi
-#Cette fois, une seule image donc ne fais pas le boucle
-#chemin_player = f'animations/player/player_cannon_x8.png'
-#Rappel toi de faire pygame.image.load(chemin_player)... apres la ligne 270, la creation de la fenetre. Sinon va in crash
+#En donnant un niveau, qui commence à 1, on peut augmenter la difficulté etc..
+#Le niveau vaut comme un entier
+def get_level(niveau):
+    aliens_intelligent = False
+    if niveau < 3:
+        vitesse_aliens = VITESSE_ALIENS_DEFAULT * (niveau - 0.35)
+        rapidite_tir = VITESSE_TIR_DEFAULT * (niveau - 0.20)
+    else:
+        vitesse_aliens = VITESSE_ALIENS_DEFAULT * 2.15   + 100.0 * (1.0 - 3.0 / niveau)
+        rapidite_tir = VITESSE_TIR_DEFAULT * 1.95
+    if niveau >= 4:
+        aliens_intelligent = True
+    return vitesse_aliens, rapidite_tir, aliens_intelligent
 
 
 #Initialisation de la fenetre
 window = create_window(WIDTH, HEIGHT)
 
+
+starfield_frames = starfield()
+
+#Ousmane - Dessine la texture du player
+chemin_player =  f'animations/player/player_cannon_x8.png'
+player_image = pygame.image.load(str(chemin_player)).convert_alpha()
+player_image = pygame.transform.scale(player_image, (WIDTH_RECT, HEIGHT_RECT))
 
 #dictionnaire pour les power_ups images
 #Patrick
@@ -353,7 +481,7 @@ sons['lobby'] = pygame.mixer.Sound("sons/lobby.wav")
 
 #@Hadjer (S2402826) - Canal séparé pour les bruitages et lancement en boucle infinie de la musique de fond
 bruitages = pygame.mixer.Channel(5)
-sons['musique'].set_volume(0.15)
+sons['musique'].set_volume(0.1)
 sons['lobby'].set_volume(0.10)
 sons['barriere_touche'].set_volume(1.0)
 sons['alien_touche'].set_volume(0.6)
@@ -372,28 +500,6 @@ laser_alien = laser(0.0, 0.0)
 shields = create_shields()
 
 
-#Creation des aliens
-#@Hadjer (S2402826) - Attribution des points selon la rangée de l'alien (5, 3, 2 ou 1 point)
-alien_list = []
-espace_x = 0
-espace_y = 0
-for i in range(LIGNES_ALIENS):
-    for j in range(COLONNE_ALIENS):
-        if i == 0:
-            points = 5
-        elif i == 1:
-            points = 3
-        elif i == 2:
-            points = 2
-        else:
-            points = 1
-        new_alien = aliens(100 + espace_x, 100 + espace_y, points)
-        alien_list.append(new_alien)
-        espace_x += 50
-    espace_y += 35
-    espace_x = 0
-
-
 # 5. EXÉCUTION ET BOUCLE PRINCIPALE
 
 #@Hadjer (S2402826) - Initialisation du compteur de score
@@ -404,12 +510,18 @@ temp_parcouru = 0.0
 temp_game_over = 0.0
 is_game_over = False
 
-temp_animation = 0
-
 temp_power_up = 0.0
 
 son_continue = False
 
+starfield_index = 0
+temp_starfield = 0.0
+
+cooldown_ai = 1.0
+
+
+niveau = 1
+alien_list = create_aliens(niveau)  
 
 time = pygame.time.Clock()
 running = True
@@ -419,6 +531,10 @@ while running:
     dt_ms = time.tick(FPS)
     dt = dt_ms / 1000
 
+    temp_starfield += dt
+    if temp_starfield >= STARFIELD_INTERVAL:
+        temp_starfield -= STARFIELD_INTERVAL
+        starfield_index = (starfield_index + 1) % STARFIELD_IMAGE
 
     #@Patrick
     #@S2600934
@@ -427,29 +543,49 @@ while running:
         window.fill(GRAY)
         start_text = police_lobby.render("APPUYEZ SUR ESPACE POUR COMMENCER", True, WHITE)
         window.blit(start_text, (WIDTH // 6, HEIGHT // 2))
-    else:
-        window.fill(BLACK)
-        #@Patrick
-        #@S2600934
-        # Lancement de la boucle principale du jeu une fois la partie démarrée.   
-        if not is_game_over:
-            #Arrete la musique initiale et demarre le son de sous-écran infini, juste une fois
-            sons['lobby'].stop()
-            if not son_continue:
-                sons['musique'].play(loops=-1)
-                son_continue = True
-            #Toute la partie physique
-            mru_1D_horizontal_aliens(player_1,dt)
-            if(laser_1["is_fired"] == False):
-                laser_1["x"] = player_1["x"]
-                laser_1["y"] = player_1["y"]
-            else:
-                mru_1D_vertical(laser_1,dt)
-        collide_laser_shields(laser_1, shields)
-
-    #Patrick
+        
+    #@Patrick
     #@S2600934
-    #Collisione alien laser
+    # Lancement de la boucle principale du jeu une fois la partie démarrée.   
+    elif not is_game_over:
+        sous_ecran(window, starfield_frames, starfield_index)
+        #Arrete la musique initiale et demarre le son de sous-écran infini, juste une fois
+        sons['lobby'].stop()
+        if not son_continue:
+            sons['musique'].play(loops=-1)
+            son_continue = True
+        #Toute la partie physique
+        mru_1D_horizontal_aliens(player_1,dt)
+        if(laser_1["is_fired"] == False):
+            laser_1["x"] = player_1["x"]
+            laser_1["y"] = player_1["y"]
+        else:
+            mru_1D_vertical(laser_1,dt)
+
+        #Patrick
+        if len(alien_list) == 0:
+            niveau += 1
+            
+            alien_list = create_aliens(niveau)
+
+        #Ousmane - Collision des boucliers avec les lasers, du player et des aliens
+        collide_laser_shields(laser_1, shields)
+        collide_laser_shields(laser_alien, shields)
+
+        #Dessiner les entités
+        #Patrick
+        #@S2600934
+        #Si le player il n'est pas vivant, ne le dessiner pas
+        if player_1["is_alive"]:
+            draw_player_cannon(window, player_image, player_1["x"], player_1["y"])
+        if(laser_1["is_fired"] == True):
+            draw_laser(window, laser_1["x"], laser_1["y"])
+        #Ousmane ...
+        draw_shields(window, shields)
+
+        #Patrick
+        #@S2600934
+        #Collisione alien laser
         for alien in alien_list:
             if laser_1["is_fired"] == True:
                 if alien["x"] + WIDTH_ALIEN > laser_1["x"] and alien["x"] < laser_1["x"] + WIDTH_LASER and alien["y"] + HEIGHT_ALIEN > laser_1["y"] and alien["y"] < laser_1["y"] + HEIGHT_LASER:
@@ -490,12 +626,13 @@ while running:
         #Si le player il a le power up actif, timer de 4 seconds pour la durée du power up       
         if player_1["power_up"] is not None:
             temp_power_up -= dt
+            
         
         if(temp_power_up < 0):
-            print("Power up finito")
             player_1["power_up"] = None
-            
-        temp_parcouru += dt
+
+        temp_parcouru, cooldown_ai  = tir_alien(alien_list, laser_alien, player_1, niveau, temp_parcouru, cooldown_ai, dt)
+
 
         #Boucle pour l'animation de l'explosion
         i = 0
@@ -517,58 +654,43 @@ while running:
                 mru_1D_horizontal_aliens(alien, dt)
                 draw_aliens(window, alien["x"], alien["y"])
                 i += 1    
-        #Ousmane ...
-        draw_shields(window, shields)
-
-        temp_parcouru += dt
-        if temp_parcouru > TEMP_TIR_ALIENS and not laser_alien["is_fired"]:
-            #Patrick
-            #@S2600934
-            #Selection aléatoire de l'alien qui tir
-            n = random.randint(0, len(alien_list) - 1)
-            alien_tir = alien_list[n]
-            laser_alien["x"] = alien_tir["x"]
-            laser_alien["y"] = alien_tir["y"]
-            laser_alien["v_y"] = 200
-            laser_alien["is_fired"] = True
-            temp_parcouru = 0.0
             
+
         if laser_alien["is_fired"]:
             mru_1D_vertical(laser_alien, dt)
-            draw_laser(window, laser_alien["x"], laser_alien["y"])
 
+        #Player touché par le laser_alien
         if laser_alien["y"] > HEIGHT:
             laser_alien["is_fired"] = False
             laser_alien["v_y"] = 0.0
+            temp_parcouru = 0.0
         if player_1["is_alive"]:
             if player_1["x"] + WIDTH_RECT > laser_alien["x"] and player_1["x"] < laser_alien["x"] + WIDTH_LASER and player_1["y"] + HEIGHT_RECT > laser_alien["y"] and player_1["y"] < laser_alien["y"] + HEIGHT_LASER:
                 player_1["is_alive"] = False
+                laser_alien["is_fired"] = False
 
-        #Dessiner les entités
-        #Patrick
-        #@S2600934
-        #Si le player il n'est pas vivant, ne le dessiner pas
-        if player_1["is_alive"]:
-            draw_rect(window,player_1["x"],player_1["y"])
-        if(laser_1["is_fired"] == True):
-            draw_laser(window, laser_1["x"], laser_1["y"])
-
+        if laser_alien["is_fired"]:
+            draw_laser(window, laser_alien["x"], laser_alien["y"])
+        
         #Ici on initialise le score que tu vois dans la partie en haut à droite de la fenetre.
         marquoir = police.render(str(score), True, WHITE)
         window.blit(marquoir, (7 * WIDTH // 8, HEIGHT // 10))
 
-        #@Patrick
-        #@S2600934
-        #Si game_over(...) est vraie, montre le label "GAME OVER" et fait passer 5 seconds avant de quitter le jeu. 
         if game_over(player_1, alien_list):
-            temp_game_over += dt
-            game_over_text = police.render(str(GAME_OVER), True, RED)
-            window.blit(game_over_text, (WIDTH / 2, HEIGHT // 10))
             is_game_over = True
 
-            if temp_game_over > 5.0:
-                #@Hadjer (S2402826) - Arrêt propre de la musique à la fermeture du jeu
-                sons['musique'].stop()
-                running = False   
+    #@Patrick
+    #@S2600934
+    #Si game_over(...) est vraie, montre le label "GAME OVER" et fait passer 5 seconds avant de quitter le jeu. 
+    else:
+        temp_game_over += dt
+        game_over_text = police.render(str(GAME_OVER), True, RED)
+        window.blit(game_over_text, (WIDTH / 2, HEIGHT // 10))
+        
+
+        if temp_game_over > 5.0:
+            #@Hadjer (S2402826) - Arrêt propre de la musique à la fermeture du jeu
+            sons['musique'].stop()
+            running = False   
             
     pygame.display.flip()
